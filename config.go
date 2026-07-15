@@ -20,6 +20,12 @@ type ChessConfig struct {
 
 	Engine       string
 	EngineMillis int `json:"engine-millis"`
+	// EvalMillis bounds the on-demand position evaluation used for teaching
+	// context (a fresh white-relative score computed after a human move so
+	// board-snapshot reflects the position the student just created). Kept
+	// separate from EngineMillis so eval quality is independent of move-pick
+	// speed. Default 300.
+	EvalMillis int `json:"eval-millis"`
 
 	CaptureDir string // for vla data
 
@@ -64,6 +70,13 @@ func (cfg *ChessConfig) engineMillis() int {
 		return 10
 	}
 	return cfg.EngineMillis
+}
+
+func (cfg *ChessConfig) evalMillis() int {
+	if cfg.EvalMillis <= 0 {
+		return 300
+	}
+	return cfg.EvalMillis
 }
 
 func (cfg *ChessConfig) grabZ() float64 {

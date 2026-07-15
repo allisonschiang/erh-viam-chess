@@ -63,6 +63,35 @@ func (s *viamChessChess) pickMove(ctx context.Context, game *chess.Game) (*chess
 	return picked, nil
 }
 
+// evalAndStore runs a short engine search on the given game's current position
+// and stores the white-relative centipawn/mate score into lastScoreCP/Mate.
+// budgetMillis bounds the search time. No-op when no engine is configured.
+// Errors are logged, not returned — a missing eval must never break move
+// detection or the board loop.
+func (s *viamChessChess) evalAndStore(game *chess.Game, budgetMillis int) {
+	if s.engine == nil {
+		return
+	}
+	cmdPos := uci.CmdPosition{Position: game.Position()}
+	cmdGo := uci.CmdGo{MoveTime: time.Millisecond * time.Duration(budgetMillis)}
+	if err := s.engine.Run(cmdPos, cmdGo); err != nil {
+		s.logger.Warnf("evalAndStore: engine run failed: %v", err)
+		return
+	}
+	sr := s.engine.SearchResults()
+	cp := int32(sr.Info.Score.CP)
+	mate := int32(sr.Info.Score.Mate)
+	// UCI scores are from the side-to-move's perspective; normalize to white.
+	if game.Position().Turn() == chess.Black {
+		cp = -cp
+		if mate != 0 {
+			mate = -mate
+		}
+	}
+	s.lastScoreCP.Store(cp)
+	s.lastScoreMate.Store(mate)
+}
+
 func (s *viamChessChess) makeNMoves(ctx context.Context, n int) ([]*chess.Move, error) {
 	moves := make([]*chess.Move, 0, n)
 	for i := range n {
@@ -518,6 +547,13 @@ func (s *viamChessChess) checkPositionForMoves(ctx context.Context, all viscaptu
 			}
 
 			s.announceMove(m.String(), theState.game.FEN(), "human")
+
+			// Refresh the engine eval for the position the human just created,
+			// so board-snapshot (read by the voice teacher) reflects their move
+			// instead of the stale pre-move score. pickMove only updates the
+			// score on engine moves. Runs under boardTick's doCommandLock, and
+			// before refreshBoardCache copies lastScoreCP into the cache.
+			s.evalAndStore(theState.game, s.conf.evalMillis())
 
 			return &m, nil
 		}
